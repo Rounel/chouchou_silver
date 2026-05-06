@@ -488,6 +488,8 @@ async def post_command(body: CommandRequest) -> CommandResponse:
 
         elif action == "set_strategy":
             strat = params.get("strategy", "")
+            if config.SILVER_MODE_ENABLED:
+                strat = "fractal_smc"
             _bot.engine.active_strategy = strat
             config.ACTIVE_STRATEGY = strat
             return CommandResponse(ok=True, message=f"Stratégie {strat} activée")
@@ -505,6 +507,11 @@ async def post_command(body: CommandRequest) -> CommandResponse:
 
         elif action == "add_pair":
             pair = params.get("pair", "").upper()
+            if config.SILVER_MODE_ENABLED:
+                pair = getattr(config, "SILVER_EXECUTION_PAIR", "XAGUSD").upper()
+                _bot.active_pairs = [pair]
+                config.ACTIVE_PAIRS = [pair]
+                return CommandResponse(ok=True, message=f"Silver Mode actif : seule paire autorisée {pair}")
             if pair and pair not in _bot.active_pairs:
                 _bot.active_pairs.append(pair)
                 config.ACTIVE_PAIRS = list(_bot.active_pairs)
@@ -512,6 +519,11 @@ async def post_command(body: CommandRequest) -> CommandResponse:
 
         elif action == "remove_pair":
             pair = params.get("pair", "").upper()
+            if config.SILVER_MODE_ENABLED:
+                pair = getattr(config, "SILVER_EXECUTION_PAIR", "XAGUSD").upper()
+                _bot.active_pairs = [pair]
+                config.ACTIVE_PAIRS = [pair]
+                return CommandResponse(ok=True, message=f"Silver Mode actif : {pair} reste obligatoire")
             if pair in _bot.active_pairs:
                 _bot.active_pairs.remove(pair)
                 config.ACTIVE_PAIRS = list(_bot.active_pairs)
@@ -849,6 +861,11 @@ async def get_pairs() -> List[str]:
 async def post_pairs(pairs: List[str]) -> CommandResponse:
     if _bot is None:
         return CommandResponse(ok=False, message="Bot non initialisé")
+    if config.SILVER_MODE_ENABLED:
+        pair = getattr(config, "SILVER_EXECUTION_PAIR", "XAGUSD").upper()
+        _bot.active_pairs = [pair]
+        config.ACTIVE_PAIRS = [pair]
+        return CommandResponse(ok=True, message=f"Silver Mode actif : seule paire autorisée {pair}")
     clean = [p.upper() for p in pairs if p.strip()]
     _bot.active_pairs = clean
     config.ACTIVE_PAIRS = clean

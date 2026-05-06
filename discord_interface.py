@@ -1177,6 +1177,12 @@ class DiscordInterface:
         ])
         async def cmd_pair(ix: discord.Interaction, action: str, symbol: str):
             pair = symbol.upper()
+            if config.SILVER_MODE_ENABLED:
+                pair = getattr(config, "SILVER_EXECUTION_PAIR", "XAGUSD").upper()
+                bot_c.active_pairs = [pair]
+                config.ACTIVE_PAIRS = [pair]
+                await _reply(ix, f"Silver Mode actif : seule paire autorisée `{pair}`.", ephemeral=True)
+                return
             if pair not in config.ASSET_CONFIG:
                 await _reply(ix, f"Paire inconnue : `{pair}`", ephemeral=True)
                 return
@@ -1946,6 +1952,13 @@ class DiscordInterface:
 
             elif option == "on":
                 config.SILVER_MODE_ENABLED = True
+                config.SMC_FRACTAL_ENABLED = True
+                config.ACTIVE_STRATEGY = "fractal_smc"
+                config.ACTIVE_PAIR = getattr(config, "SILVER_EXECUTION_PAIR", "XAGUSD").upper()
+                config.ACTIVE_PAIRS = [config.ACTIVE_PAIR]
+                bot_c.engine.active_strategy = "fractal_smc"
+                bot_c.active_pairs = list(config.ACTIVE_PAIRS)
+                bot_c.max_open_pairs = 1
                 await _reply(
                     ix,
                     "**Silver Mode activé**\n"

@@ -43,6 +43,7 @@ from dynamic_risk_trailing import DynamicRiskTrailing, remove_state as _trail_re
 from cpo import CPOptimizer
 from market_regime import MarketRegimeDetector, RegimeState
 from market_analysis import MarketAnalyzer
+from silver_correlation_engine import SilverCorrelationEngine
 
 try:
     from news_scraper import NewsScraper, NewsItem
@@ -72,6 +73,12 @@ class TradingBot:
         self.running          = False
         self.active_pairs     = list(config.ACTIVE_PAIRS)  # Liste de paires tradées
         self.max_open_pairs   = config.MAX_OPEN_PAIRS
+        if getattr(config, "SILVER_MODE_ENABLED", False):
+            _silver_exec_pair = getattr(config, "SILVER_EXECUTION_PAIR", "XAGUSD").upper()
+            self.active_pairs = [_silver_exec_pair]
+            self.max_open_pairs = 1
+            config.ACTIVE_PAIR = _silver_exec_pair
+            config.ACTIVE_PAIRS = [_silver_exec_pair]
 
         if config.QUANT_MODE:
             self.active_timeframe = "M1"   # Scan minute par minute en mode quant
@@ -149,6 +156,14 @@ class TradingBot:
 
         # Analyseur technique partagé (RSI, indicateurs — réutilisé à chaque signal)
         self._market_analyzer: MarketAnalyzer = MarketAnalyzer()
+        self.silver_correlation = SilverCorrelationEngine(
+            corr_window=getattr(config, "SILVER_CORR_WINDOW", 20),
+            stat_window=getattr(config, "SILVER_STAT_WINDOW", 120),
+            min_corr=getattr(config, "SILVER_MIN_PEARSON", 0.85),
+            max_coint_pvalue=getattr(config, "SILVER_COINTEGRATION_P_MAX", 0.05),
+            z_entry=getattr(config, "SILVER_SPREAD_Z_ENTRY", 2.0),
+            strict_zscore=getattr(config, "SILVER_STRICT_ZSCORE_ENTRY", False),
+        )
 
         # Détecteur de régime de marché (Dow Theory + Ernest Chan)
         self.regime_detector = MarketRegimeDetector(
@@ -201,8 +216,15 @@ class TradingBot:
             self.active_timeframe = _tf[mode]
             changes.append(f"Mode → `{mode}`")
 
-        if strategy is not None and self.engine.set_strategy(strategy):
+        if (
+            strategy is not None
+            and not getattr(config, "SILVER_MODE_ENABLED", False)
+            and self.engine.set_strategy(strategy)
+        ):
             changes.append(f"Stratégie → `{strategy}`")
+        elif strategy is not None and getattr(config, "SILVER_MODE_ENABLED", False):
+            self.engine.set_strategy("fractal_smc")
+            changes.append("Stratégie → `fractal_smc` (Silver Mode)")
 
         if risk is not None and self.risk_manager.set_risk(risk):
             changes.append(f"Risque → `{risk}%`")
@@ -213,7 +235,12 @@ class TradingBot:
 
         if pair is not None:
             p = pair.upper()
-            if p in config.ASSET_CONFIG:
+            if getattr(config, "SILVER_MODE_ENABLED", False):
+                p = getattr(config, "SILVER_EXECUTION_PAIR", "XAGUSD").upper()
+                self.active_pairs = [p]
+                config.ACTIVE_PAIRS = [p]
+                changes.append(f"Paire → `{p}` (Silver Mode)")
+            elif p in config.ASSET_CONFIG:
                 self.active_pairs = [p]
                 changes.append(f"Paire → `{p}` (focalisé)")
             else:
@@ -477,15 +504,14 @@ class TradingBot:
                                     _atr = 0.0
                                 self._apply_alpha_exit(current_price, pair, _atr)
 
-                            # Trailing stop gamma-based (si activé, hors ALPHA)
-                            elif config.TRAILING_STOP_ENABLED:
-                                self._apply_trailing_stops(pair, current_price, df)
+                            else:
+                                # Trailing stop gamma-based / DynamicRiskTrailing hors ALPHA
+                                if config.TRAILING_STOP_ENABLED:
+                                    self._apply_trailing_stops(pair, current_price, df)
 
-                            # Time-TP : réduction du TP basée sur le temps écoulé
-                            self._apply_time_tp(current_price, pair)
-
-                            # Time-SL : resserrement du SL basé sur le temps écoulé
-                            self._apply_time_sl(current_price, pair)
+                                # Time exits standards hors ALPHA : ALPHA gère déjà son expiration.
+                                self._apply_time_tp(current_price, pair)
+                                self._apply_time_sl(current_price, pair)
 
                             # Mi-chemin SL : déplace le SL au point médian entry→TP
                             self._apply_midpoint_sl(current_price, pair)
@@ -566,8 +592,8 @@ class TradingBot:
         Ajuste dynamiquement le SL des trades ouverts.
 
         Priorité des chemins (premier qui s'applique) :
-          0 — PRICE_LOCK_TRAIL_ENABLED : ratchet universel SL = current_price dès que
-              la position est en profit (BUY: SL ≥ current_price ; SELL: SL ≤ current_price)
+          0 — PRICE_LOCK_TRAIL_ENABLED : ratchet universel optionnel, désactivé
+              par défaut pour ne pas court-circuiter les chemins 1/2
           1 — ATR_TRAIL_ENHANCED_ENABLED : DynamicRiskTrailing v15.0
               (multi-mode : ATR / Structural / MA / Composite)
           2 — Trail ATR inline + gamma (comportement historique)
@@ -597,7 +623,7 @@ class TradingBot:
         # Le buffer (ATR × PRICE_LOCK_TRAIL_BUFFER_ATR) évite une sortie
         # immédiate sur spread ou mèche de microstructure.
         # Ratchet : le SL ne peut que progresser vers le profit, jamais reculer.
-        if getattr(config, "PRICE_LOCK_TRAIL_ENABLED", True):
+        if getattr(config, "PRICE_LOCK_TRAIL_ENABLED", False):
             buf_mult = getattr(config, "PRICE_LOCK_TRAIL_BUFFER_ATR", 0.2)
             buffer   = atr * buf_mult if atr > 0 else 0.0
             for trade in open_trades:
@@ -670,7 +696,7 @@ class TradingBot:
 
             # ── Phase 1 : Breakeven ─────────────────────────────────────────
             if profit_pct >= be_rr * (sl_dist / trade.entry):
-                be_buffer = atr * 0.1 if atr > 0 else sl_dist * 0.05
+                be_buffer = atr * 0.4 if atr > 0 else sl_dist * 0.05
                 if trade.direction == "buy":
                     new_sl_be = trade.entry + be_buffer
                     if new_sl_be > trade.stop_loss:
@@ -1239,6 +1265,23 @@ class TradingBot:
     async def _analyze_and_trade(self, pair: str):
         """Analyse le marché pour une paire et exécute un trade si signal valide."""
         tf = self.active_timeframe
+        pair = pair.upper()
+
+        _silver_exec_pair = getattr(config, "SILVER_EXECUTION_PAIR", "XAGUSD").upper()
+        _silver_source_pair = getattr(config, "SILVER_SIGNAL_SOURCE_PAIR", "XAUUSD").upper()
+        _silver_follow_gold = bool(
+            getattr(config, "SILVER_MODE_ENABLED", False)
+            and pair == _silver_exec_pair
+        )
+        analysis_pair = _silver_source_pair if _silver_follow_gold else pair
+        _silver_strategy_restore = None
+
+        if _silver_follow_gold:
+            _silver_strategy_restore = self.engine.active_strategy
+            self.engine.active_strategy = "fractal_smc"
+            config.ACTIVE_STRATEGY = "fractal_smc"
+            config.SMC_FRACTAL_ENABLED = True
+            logger.info(f"[SilverMode] {pair} suit les signaux {analysis_pair} via fractal_smc")
 
         # Vérifier le nombre de trades déjà ouverts sur cette paire
         pair_trades = [t for t in self.executor.get_open_trades() if t.pair == pair]
@@ -1251,7 +1294,11 @@ class TradingBot:
         _news_strat_override = False
         allowed, reason = self.news_filter.is_trading_allowed(pair)
         if not allowed:
-            if config.NEWS_VOLATILITY_FALLBACK and self.engine.active_strategy != "volatility":
+            if (
+                config.NEWS_VOLATILITY_FALLBACK
+                and self.engine.active_strategy != "volatility"
+                and not _silver_follow_gold
+            ):
                 logger.info(f"[Bot] {pair} news blackout → switch volatility (raison: {reason})")
                 _prev_news_strat    = self.engine.active_strategy
                 _news_strat_override = True
@@ -1275,7 +1322,7 @@ class TradingBot:
                 return
 
         # Données marché LTF
-        df = self.get_market_data(pair, tf, bars=200)
+        df = self.get_market_data(analysis_pair, tf, bars=200)
         if df is None or len(df) < 50:
             logger.warning(f"[Bot] {pair} — données insuffisantes")
             return
@@ -1298,7 +1345,7 @@ class TradingBot:
             ))
             for _tf in all_tfs:
                 _bars = config.MTF_SMC_BARS.get(_tf, 200)
-                _df   = self.get_market_data(pair, _tf, bars=_bars)
+                _df   = self.get_market_data(analysis_pair, _tf, bars=_bars)
                 if _df is not None and len(_df) >= 20:
                     # Vérification de fraîcheur : rejeter les TFs dont la dernière
                     # bougie est trop ancienne (> 2 × durée de la bougie) pour éviter
@@ -1347,7 +1394,7 @@ class TradingBot:
         )
         if (_need_pa_htf or _need_stalking_htf or _need_smc_htf) and config.PA_HTF_TIMEFRAME != tf:
             htf_bars = max(config.PA_HTF_BARS, config.STALKING_HTF_BARS)
-            htf_df = self.get_market_data(pair, config.PA_HTF_TIMEFRAME, bars=htf_bars)
+            htf_df = self.get_market_data(analysis_pair, config.PA_HTF_TIMEFRAME, bars=htf_bars)
             if htf_df is not None:
                 logger.debug(
                     f"[Bot] {pair} — HTF {config.PA_HTF_TIMEFRAME} chargé "
@@ -1355,7 +1402,7 @@ class TradingBot:
                 )
 
         # News items pour le filtre sentiment (avec timestamps → pondération temporelle)
-        news_items = self._get_news_items(pair) if config.SENTIMENT_ENABLED else None
+        news_items = self._get_news_items(analysis_pair) if config.SENTIMENT_ENABLED else None
 
         # ── Détection panique ──
         if config.PANIC_MODE != "off":
@@ -1398,8 +1445,8 @@ class TradingBot:
         # ── Détection du régime de marché (Dow Theory + E. Chan) ──
         regime_state: Optional[RegimeState] = None
         if config.REGIME_DETECTION_ENABLED:
-            regime_state = self.regime_detector.detect(df, pair)
-            logger.info(self.regime_detector.report(regime_state, pair))
+            regime_state = self.regime_detector.detect(df, analysis_pair)
+            logger.info(self.regime_detector.report(regime_state, analysis_pair))
 
             # Circuit breaker : régime de capitulation/panique
             if regime_state.name == "panic" and config.REGIME_CIRCUIT_BREAKER:
@@ -1414,6 +1461,7 @@ class TradingBot:
                 config.REGIME_AUTO_STRATEGY
                 and regime_state.strategy_override
                 and regime_state.confidence >= config.REGIME_CONFIDENCE_MIN
+                and not _silver_follow_gold
             ):
                 prev = self.engine.active_strategy
                 self.engine.active_strategy = regime_state.strategy_override
@@ -1425,11 +1473,13 @@ class TradingBot:
                     )
 
         # Signal stratégie (+ filtre sentiment multicouche intégré)
-        signal = self.engine.run(df, pair, news_items=news_items, htf_df=htf_df, dfs_by_tf=dfs_by_tf or None)
+        signal = self.engine.run(df, analysis_pair, news_items=news_items, htf_df=htf_df, dfs_by_tf=dfs_by_tf or None)
         if _news_strat_override:
             self.engine.active_strategy = _prev_news_strat
         if regime_state is not None and config.REGIME_AUTO_STRATEGY and regime_state.strategy_override:
             self.engine.active_strategy = prev
+        elif _silver_follow_gold and _silver_strategy_restore is not None:
+            self.engine.active_strategy = _silver_strategy_restore
         logger.info(
             f"[Bot] {pair} {tf} | Signal={signal.valid} "
             f"| dir={signal.direction} | conf={signal.confidence:.2f}"
@@ -1440,6 +1490,65 @@ class TradingBot:
             return
 
         # ── Filtre Timing Strauss (Kill Zone + RSI50 gate + biais intraday + MTF) ──
+        if _silver_follow_gold:
+            stat_bars = max(getattr(config, "SILVER_STAT_WINDOW", 120) + 20, 160)
+            silver_df = self.get_market_data(pair, tf, bars=stat_bars)
+            if silver_df is None or len(silver_df) < 2:
+                logger.warning(f"[SilverMode] {pair} donnees silver insuffisantes pour executer le signal or")
+                return
+
+            if getattr(config, "SILVER_CORRELATION_ENABLED", True):
+                corr_decision = self.silver_correlation.evaluate(
+                    gold_df=df,
+                    silver_df=silver_df,
+                    gold_signal_direction=signal.direction,
+                )
+                if not corr_decision.tradable:
+                    logger.info(f"[SilverCorr v18] {pair} bloque: {corr_decision.reason}")
+                    return
+                signal.confluence.extend(corr_decision.confluence)
+                signal.confidence = min(
+                    1.0,
+                    signal.confidence
+                    * (1.0 + min(abs(corr_decision.z_score), 3.0) * 0.05)
+                )
+                signal.reason = (
+                    f"{getattr(signal, 'reason', '')} | SilverCorr v18: "
+                    f"{corr_decision.reason}"
+                ).strip(" |")
+                logger.info(
+                    f"[SilverCorr v18] {analysis_pair}->{pair} OK | "
+                    f"r={corr_decision.pearson:.2f} "
+                    f"coint={corr_decision.coint_pvalue:.3f} "
+                    f"adf={corr_decision.adf_pvalue:.3f} "
+                    f"z={corr_decision.z_score:.2f} "
+                    f"bias={corr_decision.direction_bias}"
+                )
+
+            silver_entry = float(silver_df["close"].iloc[-1])
+            gold_entry = float(getattr(signal, "entry", 0.0) or df["close"].iloc[-1])
+            gold_sl = float(getattr(signal, "stop_loss", gold_entry))
+            gold_tp = float(getattr(signal, "take_profit", gold_entry))
+            if gold_entry <= 0 or silver_entry <= 0:
+                logger.warning(f"[SilverMode] {pair} prix source/execution invalide")
+                return
+
+            sl_pct = abs(gold_entry - gold_sl) / gold_entry
+            tp_pct = abs(gold_tp - gold_entry) / gold_entry
+            signal.entry = silver_entry
+            if signal.direction == "buy":
+                signal.stop_loss = silver_entry * (1.0 - sl_pct)
+                signal.take_profit = silver_entry * (1.0 + tp_pct)
+            else:
+                signal.stop_loss = silver_entry * (1.0 + sl_pct)
+                signal.take_profit = silver_entry * (1.0 - tp_pct)
+
+            signal.setup_type = f"{getattr(signal, 'setup_type', '') or 'fractal_smc'}_GOLD_LEAD"
+            logger.info(
+                f"[SilverMode] Signal {analysis_pair} converti sur {pair} | "
+                f"entry={signal.entry:.5f} SL={signal.stop_loss:.5f} TP={signal.take_profit:.5f}"
+            )
+
         rsi_series = None
         try:
             rsi_series = self._market_analyzer.calculate_rsi(df["close"])

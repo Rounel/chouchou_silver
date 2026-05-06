@@ -1,0 +1,87 @@
+# ─────────────────────────────────────────────
+# Bot de Trading TRADO — Dépendances Python
+# Installer : pip install -r requirements.txt
+# ─────────────────────────────────────────────
+
+# ── Core ──────────────────────────────────────
+discord.py>=2.3             # Interface Discord (slash commands, embeds, multi-canaux)
+python-dotenv>=1.0
+schedule>=1.2
+
+# ── Data science (obligatoires) ───────────────
+numpy>=1.24
+pandas>=2.0
+scipy>=1.11          # find_peaks (pattern ABCD), stats (pairs trading)
+
+# ── Analyse technique ─────────────────────────
+# (utilisé en interne — pas de dépendance directe sur ta-lib)
+
+# ── Brokers (décommenter selon votre broker) ──
+MetaTrader5==5.0.5735
+# python-binance==1.0.19
+# oandapyV20==0.7.2
+
+# ── API REST (Next.js frontend) ───────────────
+fastapi>=0.111               # Framework API — doc Swagger sur /docs
+uvicorn[standard]>=0.29      # Serveur ASGI (démarre dans le même event loop que Discord)
+sse-starlette>=2.1           # Server-Sent Events pour /events (temps réel)
+
+# ── HTTP / Scraping ───────────────────────────
+requests>=2.31
+beautifulsoup4>=4.12         # Scraping ForexFactory (news_scraper.py)
+lxml>=4.9                    # Parser HTML rapide pour BeautifulSoup
+
+# ── Actualités financières ────────────────────
+newsapi-python>=0.2.7        # NewsAPI (optionnel — news_scraper.py)
+
+# ── NLP / Sentiment (couche 3 & 4) ───────────
+textblob>=0.17               # Analyse de polarité
+nltk>=3.8                    # VADER — spécialisé textes courts / tweets
+
+# ── Machine Learning (couche ML) ─────────────
+scikit-learn>=1.3            # RandomForestClassifier + TF-IDF (ml_sentiment.py)
+
+# ── FinBERT / Transformers (couche AI) ────────
+# Décommenter selon le backend disponible :
+# transformers>=4.35          # FinBERT (HuggingFace)
+# torch>=2.1                  # Backend PyTorch (CPU/GPU)
+# tensorflow>=2.14            # Backend TensorFlow (alternatif à PyTorch)
+
+# ── Grok xAI (remplace OpenAI + Tweepy) ───────
+# API compatible OpenAI — même SDK, base_url différente
+openai>=1.6                  # SDK utilisé pour Grok (https://console.x.ai)
+
+# ── Volatilité / Options (GARCH) ─────────────
+arch>=6.3                    # GARCH(1,1) pour la prévision de volatilité
+
+# ── Statistiques avancées (pairs trading) ─────
+statsmodels>=0.14            # Cointégration Engle-Granger (pairs_trading_strategy.py)
+
+# ── Visualisation (optionnel) ─────────────────
+# matplotlib>=3.7
+# plotly>=5.18
+
+# ─────────────────────────────────────────────
+# Installation rapide (packages obligatoires uniquement) :
+#   pip install discord.py python-dotenv schedule numpy pandas scipy \
+#               requests beautifulsoup4 lxml textblob nltk scikit-learn \
+#               arch statsmodels openai
+#
+# Modules internes sans dépendance externe supplémentaire :
+#   panic_detector.py      — numpy, pandas (déjà requis)
+#   market_analysis.py     — KAMA, VWAP : numpy, pandas (déjà requis)
+#   performance_tracker.py — IC, IR, VaR 95% : stdlib math uniquement
+#
+# Installation complète avec IA locale (FinBERT) :
+#   pip install transformers torch        # backend PyTorch
+#   pip install transformers tensorflow   # backend TensorFlow (alternatif)
+#
+# Post-install NLTK (télécharger les données VADER) :
+#   python -c "import nltk; nltk.download('vader_lexicon')"
+#
+# Configuration Grok (remplace OpenAI + Tweepy) :
+#   1. Créer un compte sur https://console.x.ai
+#   2. Générer une clé API
+#   3. Ajouter dans .env : GROK_API_KEY=xai-...
+# ─────────────────────────────────────────────
+sqlmodel>=0.0.21

@@ -175,48 +175,27 @@ FM_CRYPTO: list = [
 ]
 
 FM_CUSTOM_PAIRS: list = [
-    "XAUUSD",
-    # "GBPUSD", "NZDUSD",
-    # "GBPJPY",
-    # "BTCUSD"
+    "XAGUSD",
 ]
 
 # Sélection recommandée pour compte FusionMarkets demo :
 # spreads faibles, forte liquidité, couverture multi-session.
 FM_ACTIVE_DEMO: list = [
-    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD",   # Forex majeures
-    "GBPJPY", "EURJPY", "GBPAUD", "GBPNZD",             # Croisées volatiles
-    "XAUUSD",                                            # Or
-    "NAS100", "US500",                                   # Indices US
-    "BTCUSD", "ETHUSD", "SOLUSD",                       # Crypto
+    "XAGUSD",
 ]
 
 # Toutes les paires FusionMarkets supportées par le bot (hors exotiques à spread élevé)
-FM_ALL_PAIRS: list = (
-    FM_FOREX_MAJORS + FM_FOREX_CROSSES + FM_METALS +
-    FM_ENERGY + FM_INDICES + FM_CRYPTO
-)
+FM_ALL_PAIRS: list = ["XAGUSD"]
 
 # ─────────────────────────────────────────────
 # PAIRES ET ACTIFS
 # ─────────────────────────────────────────────
 DEFAULT_PAIRS = [
-    # Matières premières
-    "XAUUSD", "XAGUSD",
-    # Forex majeures
-    "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
-    # Forex croisées
-    "EURJPY", "EURGBP", "GBPJPY", "EURCAD", "AUDCAD", "USDTRY", "USDZAR",
-    # Crypto
-    "BTCUSD", "ETHUSD",
-    # Matières premières énergie
-    "USOIL", "UKOIL",
-    # Indices
-    "US30", "US500", "NAS100",
+    "XAGUSD",
 ]
-ACTIVE_PAIR   = "XAUUSD"          # Paire principale (rétrocompat)
-ACTIVE_PAIRS  = FM_CUSTOM_PAIRS
-MAX_OPEN_PAIRS        = 0   # 0 = illimité
+ACTIVE_PAIR   = "XAGUSD"          # Paire principale (rétrocompat)
+ACTIVE_PAIRS  = ["XAGUSD"]
+MAX_OPEN_PAIRS        = 1
 MAX_TRADES_PER_PAIR   = 0   # 0 = illimité
 
 # Paramètres par actif
@@ -288,7 +267,7 @@ ACTIVE_PRESET = ""   # Mis à jour automatiquement par apply_preset()
 # ─────────────────────────────────────────────
 # STRATÉGIES
 # ─────────────────────────────────────────────
-ACTIVE_STRATEGY  = "auto"  # "smc", "ict", "supplydemand", "priceaction",
+ACTIVE_STRATEGY  = "fractal_smc"  # Silver Mode: signal lu sur XAUUSD, exécution sur XAGUSD
                            # "momentum", "meanreversion", "pairs", "auto"
 
 # Stratégies bloquées au runtime via /stratblock — aucun signal produit,
@@ -366,12 +345,12 @@ MAX_TRADE_DURATION_SEC: int = 300
 #   → en profit  : verrouille le gain (le prochain tick ferme le trade)
 #   → en perte   : force la clôture au prochain tick (loss cut)
 TIMETP_ENABLED_DEFAULT: bool = False  # Désactivé : Time-TP déclenché = -8 419 $ (PF=0.42) dans le journal
-TIMETP_SECONDS_DEFAULT: int  = 420              # 5 min — point de collapse PF journal
+TIMETP_SECONDS_DEFAULT: int  = 300              # 5 min — point de collapse PF journal
 TIMETP_ACTION_DEFAULT:  str  = "reduce_to_price"
 TIMETP_RETRACE_DEFAULT       = None             # pas de filtre retrace
 
 # Time-SL à 10 min : backstop absolu — fermeture forcée quelle que soit la situation
-TIMESL_ENABLED_DEFAULT: bool = True
+TIMESL_ENABLED_DEFAULT: bool = False
 TIMESL_SECONDS_DEFAULT: int  = 600              # 10 min
 TIMESL_ACTION_DEFAULT:  str  = "close"
 TIMESL_ADVANCE_DEFAULT       = None             # pas de filtre advance
@@ -421,10 +400,10 @@ VOL_OPTION_DAYS   = 10          # Horizon option synthétique (jours)
 VOL_HV_WINDOW     = 20          # Fenêtre volatilité historique
 TRAILING_STOP_ENABLED        = True  # Trailing stop actif
 TRAILING_STOP_MIN_PROFIT_PCT = 0.3   # Activer trailing stop après +0.3% de gain
-TRAILING_STOP_ATR_MULT       = 1.5   # Distance de trail = ATR × ce multiplicateur
+TRAILING_STOP_ATR_MULT       = 0.5   # Distance de trail = ATR × ce multiplicateur
 MIDPOINT_SL_ENABLED          = True  # Déplace le SL au mi-chemin (entry→TP) quand le prix l'atteint
 TRAILING_BREAKEVEN_RR        = 1.0   # Déplacer SL au breakeven quand profit ≥ 1×SL-distance
-PRICE_LOCK_TRAIL_ENABLED     = True   # Ratchet universel : SL = current_price - buffer dès que la position est en profit
+PRICE_LOCK_TRAIL_ENABLED     = False  # Opt-in : évite de court-circuiter DynamicRiskTrailing/breakeven historique
 PRICE_LOCK_TRAIL_BUFFER_ATR  = 0.2   # Buffer de respiration = ATR × cette valeur (évite sortie sur spread/mèche)
 
 # ─────────────────────────────────────────────
@@ -814,7 +793,6 @@ SIGNAL_INVERT_PAIRS: set = {
     "NZDUSD",   # PF=0.36, -6 967$, 45 trades
     "NZDJPY",   # PF=0.47, -4 944$, 72 trades
     "SOLUSD",   # PF=0.49, -300$, 40 trades
-    "XAGUSD",
 }
 
 # ─────────────────────────────────────────────
@@ -1222,11 +1200,21 @@ SMC_SIGNAL_BAR_BODY     = 0.35    # Corps min barre T-1 en mode H-SMC (fraction 
 SMC_SESSION_AGNOSTIC: set = {"XAUUSD", "XAGUSD", "BTCUSD", "ETHUSD"}
 
 # ─────────────────────────────────────────────
-# SILVER FLOW — Routing dédié XAGUSD / XAGEUR
-# Stratégies autorisées : smc, trap, momentum (top 3 sur métal blanc)
-# Toutes les autres stratégies sont bloquées sur ces paires quand activé.
+# SILVER FLOW — Routing dédié XAGUSD
+# En Silver Mode, fractal_smc lit les signaux sur XAUUSD et les exécute sur XAGUSD.
+# Les distances SL/TP du signal or sont converties en pourcentage sur le prix silver.
 # ─────────────────────────────────────────────
-SILVER_MODE_ENABLED: bool = False   # Activer via /silvermode on
+SILVER_MODE_ENABLED: bool = True    # Actif par défaut : XAGUSD suit les signaux XAUUSD
+SILVER_SIGNAL_SOURCE_PAIR = "XAUUSD"
+SILVER_EXECUTION_PAIR     = "XAGUSD"
+SILVER_CORRELATION_ENABLED      = True
+SILVER_CORR_WINDOW             = 20
+SILVER_STAT_WINDOW             = 120
+SILVER_MIN_PEARSON             = 0.85
+SILVER_COINTEGRATION_P_MAX     = 0.05
+SILVER_SPREAD_Z_ENTRY          = 2.0
+SILVER_STRICT_ZSCORE_ENTRY     = False  # False = lead-lag autorisé si corr/coint OK
+SILVER_HEDGE_ENABLED           = False  # Gardé False: seule XAGUSD est tradée par défaut
 
 # Alpha Recycler : seuil PoP sous lequel le signal SMC est inversé (Liquidity Sweep hunter)
 # Si Meta-Labeler prédit PoP < seuil → SIGNAL_INVERT activé, on chasse les stops
@@ -1237,7 +1225,7 @@ SMC_RECYCLER_INVERT_POP = 0.30    # PoP < 30% → inversion (capture Liquidity S
 # H4 (Ancrage) → H1 (Cerveau) → M30 (Scout) → M5/M1 (Lame)
 # ─────────────────────────────────────────────
 
-SMC_FRACTAL_ENABLED          = False  # Activer via /smcfractal on
+SMC_FRACTAL_ENABLED          = True   # Actif par défaut pour Silver Mode
 SMC_FRACTAL_NO_SL_ALIGNED    = False  # Désactivé (journal: -25k$ sur setups NO_SL_DIRECTIONAL)
 SMC_FRACTAL_MAX_DD_PCT       = 100.0   # Circuit Breaker : drawdown total max en % (remplace SL technique)
 SMC_FRACTAL_SCALING_IN       = False  # Désactivé (journal: tous les setups SCALE_IN_L2 sont perdants)
